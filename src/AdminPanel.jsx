@@ -13,14 +13,20 @@ import {
   CheckCircle2, 
   Phone, 
   Mail, 
-  Calendar 
+  Calendar,
+  FileText,
+  Users
 } from 'lucide-react';
+import AdminBlogsTab from './AdminBlogsTab.jsx';
 
 const AdminPanel = () => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [activeTab, setActiveTab] = useState('leads');
   const [password, setPassword] = useState('');
   const [token, setToken] = useState('');
   const [leads, setLeads] = useState([]);
+  const [blogs, setBlogs] = useState([]);
+  const [blogsLoading, setBlogsLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState('');
@@ -36,8 +42,27 @@ const AdminPanel = () => {
       setToken(savedToken);
       setIsAuthenticated(true);
       fetchLeads(savedToken);
+      fetchBlogs();
     }
   }, []);
+
+  const fetchBlogs = async () => {
+    setBlogsLoading(true);
+    try {
+      const response = await fetch('/api/blogs');
+      const contentType = response.headers.get('content-type') || '';
+      if (response.ok && contentType.includes('application/json')) {
+        const data = await response.json();
+        if (Array.isArray(data)) {
+          setBlogs(data);
+        }
+      }
+    } catch (err) {
+      console.error('Error loading blogs:', err);
+    } finally {
+      setBlogsLoading(false);
+    }
+  };
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -71,6 +96,7 @@ const AdminPanel = () => {
       setToken(password.trim());
       setIsAuthenticated(true);
       setLeads(data);
+      fetchBlogs();
       showToast('Successfully authenticated');
     } catch (err) {
       console.error(err);
@@ -289,34 +315,75 @@ const AdminPanel = () => {
                 <ShieldCheck className="w-5 h-5" />
               </div>
               <div>
-                <h1 className="text-2xl font-bold text-white tracking-tight">Lead Management Portal</h1>
+                <h1 className="text-2xl font-bold text-white tracking-tight">
+                  {activeTab === 'blogs' ? 'Blog Management Portal' : 'Lead Management Portal'}
+                </h1>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Live database of client inquiries & demat requests
+                  {activeTab === 'blogs'
+                    ? 'Publish and manage Market Insights articles on Asset Aura'
+                    : 'Live database of client inquiries & demat requests'}
                 </p>
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 self-stretch md:self-auto flex-wrap">
+            <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-white/10 mr-1">
+              <button
+                onClick={() => setActiveTab('leads')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  activeTab === 'leads'
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                Leads
+                <span className={`px-1.5 py-0.5 rounded text-[10px] ${
+                  activeTab === 'leads' ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-400'
+                }`}>
+                  {leads.length}
+                </span>
+              </button>
+              <button
+                onClick={() => setActiveTab('blogs')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  activeTab === 'blogs'
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Blogs
+                <span className={`px-1.5 py-0.5 rounded text-[10px] ${
+                  activeTab === 'blogs' ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-400'
+                }`}>
+                  {blogs.length}
+                </span>
+              </button>
+            </div>
+
             <button
-              onClick={() => fetchLeads()}
-              disabled={loading}
+              onClick={() => (activeTab === 'blogs' ? fetchBlogs() : fetchLeads())}
+              disabled={activeTab === 'blogs' ? blogsLoading : loading}
               className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl border border-white/5 transition-all flex items-center gap-1.5"
-              title="Refresh leads"
+              title="Refresh"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-amber-400' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${(activeTab === 'blogs' ? blogsLoading : loading) ? 'animate-spin text-amber-400' : ''}`} />
               Refresh
             </button>
 
-            <button
-              onClick={handleExportCSV}
-              disabled={leads.length === 0}
-              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl border border-white/5 transition-all flex items-center gap-1.5"
-              title="Download CSV"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Export CSV
-            </button>
+            {activeTab === 'leads' && (
+              <button
+                onClick={handleExportCSV}
+                disabled={leads.length === 0}
+                className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl border border-white/5 transition-all flex items-center gap-1.5"
+                title="Download CSV"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export CSV
+              </button>
+            )}
 
             <button
               onClick={handleLogout}
@@ -344,8 +411,19 @@ const AdminPanel = () => {
           )}
         </AnimatePresence>
 
-        {/* Spam detected banner with Purge button */}
-        {spamLeadsCount > 0 && (
+        {activeTab === 'blogs' ? (
+          <AdminBlogsTab
+            token={token}
+            blogs={blogs}
+            setBlogs={setBlogs}
+            blogsLoading={blogsLoading}
+            onRefresh={fetchBlogs}
+            showToast={showToast}
+          />
+        ) : (
+          <>
+            {/* Spam detected banner with Purge button */}
+            {spamLeadsCount > 0 && (
           <div className="bg-amber-500/10 border border-amber-500/20 rounded-2xl p-4 md:p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex items-start gap-3">
               <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
@@ -564,6 +642,8 @@ const AdminPanel = () => {
               </table>
             </div>
           </div>
+        )}
+          </>
         )}
       </div>
     </div>

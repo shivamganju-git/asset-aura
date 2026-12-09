@@ -2,9 +2,7 @@
 export default {
   content: [
     "./index.html",
-    "./src/main.jsx",
-    "./src/App.jsx",
-    "./src/AdminPanel.jsx",
+    "./src/**/*.{js,ts,jsx,tsx}",
   ],
   theme: {
     extend: {

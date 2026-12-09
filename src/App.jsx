@@ -935,6 +935,44 @@ const FAQItem = ({ faq, index, isInitiallyOpen }) => {
 };
 
 const BlogDetail = ({ blog, onBack }) => {
+  const [pdfViewUrl, setPdfViewUrl] = useState(null);
+
+  useEffect(() => {
+    if (!blog?.pdfUrl) {
+      setPdfViewUrl(null);
+      return;
+    }
+
+    if (!blog.pdfUrl.startsWith('data:')) {
+      setPdfViewUrl(blog.pdfUrl);
+      return;
+    }
+
+    let objectUrl = null;
+    try {
+      const [meta, base64] = blog.pdfUrl.split(',');
+      const mimeMatch = meta.match(/data:([^;]+)/);
+      const mime = mimeMatch ? mimeMatch[1] : 'application/pdf';
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: mime });
+      objectUrl = URL.createObjectURL(blob);
+      setPdfViewUrl(objectUrl);
+    } catch (err) {
+      console.error('Failed to prepare PDF preview:', err);
+      setPdfViewUrl(blog.pdfUrl);
+    }
+
+    return () => {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [blog?.pdfUrl]);
+
   return (
     <div className="pt-24 min-h-screen bg-slate-950 text-white">
       <div className="max-w-4xl mx-auto px-6 py-12">
@@ -956,23 +994,68 @@ const BlogDetail = ({ blog, onBack }) => {
             </span>
             <span className="flex items-center gap-1.5"><Calendar className="w-4 h-4" /> {blog.date}</span>
             <span className="flex items-center gap-1.5"><Clock className="w-4 h-4" /> {blog.readTime}</span>
+            {blog.pdfUrl && (
+              <span className="px-3 py-1 bg-amber-500/15 border border-amber-500/30 text-gold rounded-full uppercase tracking-wider flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5" /> PDF Attached
+              </span>
+            )}
           </div>
 
           <div className="w-full h-[400px] md:h-[500px] rounded-3xl overflow-hidden mt-8 mb-12">
             <img
-              src={blog.imageUrl}
+              src={blog.imageUrl || '/Beginner Investing.png'}
               alt={blog.title}
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = '/Beginner Investing.png';
+              }}
               className="w-full h-full object-cover"
             />
           </div>
 
-          <div className="blog-content-html prose prose-invert prose-lg max-w-none prose-headings:font-display prose-headings:text-gold prose-a:text-gold">
-            {blog.content ? (
+          {blog.content ? (
+            <div className="blog-content-html prose prose-invert prose-lg max-w-none prose-headings:font-display prose-headings:text-gold prose-a:text-gold">
               <div dangerouslySetInnerHTML={{ __html: blog.content }} />
-            ) : (
-              <p className="text-slate-300 leading-relaxed mb-6">{blog.excerpt}</p>
-            )}
-          </div>
+            </div>
+          ) : (
+            !blog.pdfUrl && <p className="text-slate-300 leading-relaxed mb-6">{blog.excerpt}</p>
+          )}
+
+          {blog.pdfUrl && pdfViewUrl && (
+            <div className="mt-8 rounded-3xl border border-white/10 bg-slate-900/60 overflow-hidden shadow-xl">
+              <div className="px-5 py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <FileText className="w-5 h-5 text-gold shrink-0" />
+                  <div>
+                    <p className="text-sm font-bold text-white">{blog.pdfName || 'Attached PDF Document'}</p>
+                    <p className="text-[11px] text-slate-400">Read inline below or download a copy</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={pdfViewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold border border-white/10 transition-all"
+                  >
+                    Open in New Tab
+                  </a>
+                  <a
+                    href={pdfViewUrl}
+                    download={blog.pdfName || 'asset-aura-article.pdf'}
+                    className="px-4 py-2 rounded-xl bg-gold hover:bg-gold-light text-realwhite text-xs font-bold transition-all shadow-md"
+                  >
+                    Download PDF
+                  </a>
+                </div>
+              </div>
+              <iframe
+                src={pdfViewUrl}
+                title={blog.pdfName || blog.title}
+                className="w-full h-[75vh] min-h-[560px] bg-white"
+              />
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -982,6 +1065,29 @@ const BlogDetail = ({ blog, onBack }) => {
 
 const BlogsPage = () => {
   const [selectedBlog, setSelectedBlog] = useState(null);
+  const [blogs, setBlogs] = useState(BLOGS_DATA);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadBlogs = async () => {
+      try {
+        const res = await fetch('/api/blogs');
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          const data = await res.json();
+          if (!cancelled && Array.isArray(data)) {
+            setBlogs(data);
+          }
+        }
+      } catch (err) {
+        console.error('Error loading blogs:', err);
+      }
+    };
+    loadBlogs();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   if (selectedBlog) {
     return <BlogDetail blog={selectedBlog} onBack={() => setSelectedBlog(null)} />;
@@ -998,19 +1104,28 @@ const BlogsPage = () => {
 
       <section className="py-12 px-6 bg-slate-950/40 relative z-10 border-t border-white/5">
         <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-          {BLOGS_DATA.map((blog) => (
+          {blogs.map((blog) => (
             <div key={blog.id} onClick={() => setSelectedBlog(blog)} className="glass-card glass-card-hover border-white/10 bg-slate-900/40 rounded-3xl overflow-hidden flex flex-col group cursor-pointer">
               <div className="h-48 overflow-hidden relative">
                 <div className="absolute inset-0 bg-slate-900/20 group-hover:bg-transparent transition-colors z-10" />
                 <img
-                  src={blog.imageUrl}
+                  src={blog.imageUrl || '/Beginner Investing.png'}
                   alt={blog.title}
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = '/Beginner Investing.png';
+                  }}
                   className="w-full h-full object-cover transform group-hover:scale-105 transition-transform duration-500"
                 />
-                <div className="absolute top-4 left-4 z-20">
+                <div className="absolute top-4 left-4 z-20 flex items-center gap-2">
                   <span className="px-3 py-1 bg-slate-950/80 backdrop-blur-md border border-white/10 rounded-full text-[10px] font-bold text-gold uppercase tracking-wider">
                     {blog.category}
                   </span>
+                  {blog.pdfUrl && (
+                    <span className="px-2.5 py-1 bg-gold text-realwhite rounded-full text-[10px] font-extrabold uppercase tracking-wider shadow">
+                      PDF
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="p-6 flex flex-col flex-grow space-y-4">
@@ -1420,6 +1535,8 @@ export default function App() {
   useEffect(() => {
     if (window.location.pathname === '/admin') {
       setCurrentPage('admin');
+    } else if (window.location.pathname === '/blogs' || window.location.hash === '#blogs') {
+      setCurrentPage('blogs');
     }
   }, []);
 
