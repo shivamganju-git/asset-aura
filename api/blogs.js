@@ -29,17 +29,17 @@ function mapBlogRow(row) {
   return {
     id: `db-${row.id}`,
     dbId: row.id,
-    title: row.title,
-    excerpt: row.excerpt,
-    category: row.category,
-    readTime: row.read_time,
-    date: row.date,
-    imageUrl: row.image_url,
+    title: row.title || 'Untitled',
+    excerpt: row.excerpt || '',
+    category: row.category || 'Education',
+    readTime: row.read_time || row.readTime || '5 min read',
+    date: row.date || '',
+    imageUrl: row.image_url || row.imageUrl || '/Beginner Investing.png',
     pdfUrl: row.pdf_url || null,
     pdfName: row.pdf_name || null,
     content: row.content || '',
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: row.created_at || row.createdAt,
+    updatedAt: row.updated_at || row.updatedAt,
     isCustom: true,
   };
 }
@@ -62,8 +62,34 @@ async function ensureSchemaAndSeedDefaults() {
     );
   `;
 
+  // Upgrade any pre-existing blogs table cleanly
+  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS title VARCHAR(500);`;
+  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS excerpt TEXT;`;
+  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS category VARCHAR(100) DEFAULT 'Education';`;
+  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS read_time VARCHAR(50) DEFAULT '5 min read';`;
+  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS date VARCHAR(100);`;
+  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS image_url TEXT;`;
   await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS pdf_url TEXT;`;
   await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS pdf_name VARCHAR(255);`;
+  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS content TEXT;`;
+  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;`;
+  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;`;
+
+  // Relax NOT NULL on any legacy columns from an older schema so new inserts never fail
+  const knownCols = new Set([
+    'id', 'title', 'excerpt', 'category', 'read_time', 'date',
+    'image_url', 'pdf_url', 'pdf_name', 'content', 'created_at', 'updated_at'
+  ]);
+  const colRes = await pool.sql`
+    SELECT column_name, is_nullable
+    FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'blogs'
+  `;
+  for (const col of colRes.rows) {
+    if (!knownCols.has(col.column_name) && col.is_nullable === 'NO' && /^[a-zA-Z0-9_]+$/.test(col.column_name)) {
+      await pool.query(`ALTER TABLE blogs ALTER COLUMN "${col.column_name}" DROP NOT NULL;`);
+    }
+  }
 
   await pool.sql`
     CREATE TABLE IF NOT EXISTS blog_meta (
