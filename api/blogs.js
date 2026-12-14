@@ -32,21 +32,102 @@ function mapBlogRow(row) {
     title: row.title || 'Untitled',
     excerpt: row.excerpt || '',
     category: row.category || 'Education',
-    readTime: row.read_time || row.readTime || '5 min read',
+    readTime: row.read_time || '5 min read',
     date: row.date || '',
-    imageUrl: row.image_url || row.imageUrl || '/Beginner Investing.png',
+    imageUrl: row.image_url || '/Beginner Investing.png',
     pdfUrl: row.pdf_url || null,
     pdfName: row.pdf_name || null,
     content: row.content || '',
-    createdAt: row.created_at || row.createdAt,
-    updatedAt: row.updated_at || row.updatedAt,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
     isCustom: true,
   };
 }
 
+// Earlier versions of this API wrote Asset Aura posts into the shared `blogs` table,
+// which belongs to Rich Robust (same Postgres database). Rich Robust rows always have
+// a `slug`; Asset Aura rows never do and always have `read_time`. Move those rows into
+// `asset_aura_blogs` (keeping admin-published posts) and remove them from `blogs`.
+async function migrateOutOfSharedBlogsTableOnce() {
+  const doneCheck = await pool.sql`
+    SELECT value FROM asset_aura_blog_meta WHERE key = 'migrated_shared_blogs_v2'
+  `;
+  if (doneCheck.rows.length > 0) return;
+
+  const client = await pool.connect();
+  try {
+    const tableCheck = await client.sql`SELECT to_regclass('public.blogs') AS tbl`;
+    const colCheck = await client.sql`
+      SELECT COUNT(*)::int AS n FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'blogs'
+        AND column_name IN ('slug', 'read_time')
+    `;
+
+    await client.sql`BEGIN`;
+
+    if (tableCheck.rows[0]?.tbl && colCheck.rows[0]?.n === 2) {
+      const { rows: legacyRows } = await client.sql`
+        SELECT * FROM blogs
+        WHERE slug IS NULL AND read_time IS NOT NULL
+        ORDER BY id
+        FOR UPDATE
+      `;
+
+      for (const r of legacyRows) {
+        const exists = await client.sql`
+          SELECT 1 FROM asset_aura_blogs WHERE title = ${r.title} AND date = ${r.date || ''} LIMIT 1
+        `;
+        if (exists.rows.length === 0) {
+          await client.sql`
+            INSERT INTO asset_aura_blogs (title, excerpt, category, read_time, date, image_url, pdf_url, pdf_name, content, created_at, updated_at)
+            VALUES (
+              ${r.title || 'Untitled'},
+              ${r.excerpt || ''},
+              ${r.category || 'Education'},
+              ${r.read_time || '5 min read'},
+              ${r.date || ''},
+              ${r.image_url || '/Beginner Investing.png'},
+              ${r.pdf_url || null},
+              ${r.pdf_name || null},
+              ${r.content || ''},
+              ${r.created_at || new Date().toISOString()},
+              ${r.updated_at || r.created_at || new Date().toISOString()}
+            );
+          `;
+        }
+        await client.sql`DELETE FROM blogs WHERE id = ${r.id}`;
+      }
+
+      if (legacyRows.length > 0) {
+        // Defaults came across with the migration; don't seed them a second time.
+        await client.sql`
+          INSERT INTO asset_aura_blog_meta (key, value)
+          VALUES ('defaults_seeded', 'true')
+          ON CONFLICT (key) DO NOTHING;
+        `;
+      }
+      console.log(`Moved ${legacyRows.length} Asset Aura blog(s) out of shared blogs table`);
+    }
+
+    await client.sql`
+      INSERT INTO asset_aura_blog_meta (key, value)
+      VALUES ('migrated_shared_blogs_v2', 'true')
+      ON CONFLICT (key) DO NOTHING;
+    `;
+    await client.sql`COMMIT`;
+  } catch (err) {
+    await client.sql`ROLLBACK`.catch(() => {});
+    // Non-fatal: Asset Aura keeps working; migration retries on the next request.
+    console.error('Shared blogs table migration failed:', err);
+  } finally {
+    client.release();
+  }
+}
+
 async function ensureSchemaAndSeedDefaults() {
+  // Use Asset Aura-specific tables so they never collide with other sites sharing Postgres
   await pool.sql`
-    CREATE TABLE IF NOT EXISTS blogs (
+    CREATE TABLE IF NOT EXISTS asset_aura_blogs (
       id SERIAL PRIMARY KEY,
       title VARCHAR(500) NOT NULL,
       excerpt TEXT NOT NULL,
@@ -62,56 +143,31 @@ async function ensureSchemaAndSeedDefaults() {
     );
   `;
 
-  // Upgrade any pre-existing blogs table cleanly
-  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS title VARCHAR(500);`;
-  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS excerpt TEXT;`;
-  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS category VARCHAR(100) DEFAULT 'Education';`;
-  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS read_time VARCHAR(50) DEFAULT '5 min read';`;
-  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS date VARCHAR(100);`;
-  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS image_url TEXT;`;
-  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS pdf_url TEXT;`;
-  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS pdf_name VARCHAR(255);`;
-  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS content TEXT;`;
-  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;`;
-  await pool.sql`ALTER TABLE blogs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;`;
-
-  // Relax NOT NULL on any legacy columns from an older schema so new inserts never fail
-  const knownCols = new Set([
-    'id', 'title', 'excerpt', 'category', 'read_time', 'date',
-    'image_url', 'pdf_url', 'pdf_name', 'content', 'created_at', 'updated_at'
-  ]);
-  const colRes = await pool.sql`
-    SELECT column_name, is_nullable
-    FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'blogs'
-  `;
-  for (const col of colRes.rows) {
-    if (!knownCols.has(col.column_name) && col.is_nullable === 'NO' && /^[a-zA-Z0-9_]+$/.test(col.column_name)) {
-      await pool.query(`ALTER TABLE blogs ALTER COLUMN "${col.column_name}" DROP NOT NULL;`);
-    }
-  }
-
   await pool.sql`
-    CREATE TABLE IF NOT EXISTS blog_meta (
+    CREATE TABLE IF NOT EXISTS asset_aura_blog_meta (
       key VARCHAR(100) PRIMARY KEY,
       value TEXT NOT NULL
     );
   `;
 
-  const metaCheck = await pool.sql`SELECT value FROM blog_meta WHERE key = 'defaults_seeded'`;
+  await migrateOutOfSharedBlogsTableOnce();
+
+  const metaCheck = await pool.sql`
+    SELECT value FROM asset_aura_blog_meta WHERE key = 'defaults_seeded'
+  `;
   if (metaCheck.rows.length === 0) {
-    // Seed built-in blogs once with older timestamps so newly published blogs appear first
+    // Seed built-in Asset Aura blogs once with older timestamps so newly published blogs appear first
     const baseTime = new Date('2026-08-10T10:00:00Z').getTime();
     for (let i = 0; i < DEFAULT_BLOGS.length; i++) {
       const b = DEFAULT_BLOGS[i];
       const ts = new Date(baseTime - i * 60000).toISOString();
       await pool.sql`
-        INSERT INTO blogs (title, excerpt, category, read_time, date, image_url, pdf_url, pdf_name, content, created_at, updated_at)
+        INSERT INTO asset_aura_blogs (title, excerpt, category, read_time, date, image_url, pdf_url, pdf_name, content, created_at, updated_at)
         VALUES (${b.title}, ${b.excerpt}, ${b.category}, ${b.readTime}, ${b.date}, ${b.imageUrl}, ${null}, ${null}, ${b.content}, ${ts}, ${ts});
       `;
     }
     await pool.sql`
-      INSERT INTO blog_meta (key, value)
+      INSERT INTO asset_aura_blog_meta (key, value)
       VALUES ('defaults_seeded', 'true')
       ON CONFLICT (key) DO NOTHING;
     `;
@@ -134,15 +190,15 @@ export default async function handler(req, res) {
   try {
     await ensureSchemaAndSeedDefaults();
   } catch (error) {
-    console.error('Error initializing blogs database:', error);
+    console.error('Error initializing Asset Aura blogs database:', error);
     return res.status(500).json({ error: 'Database initialization failed', details: error.message });
   }
 
-  // GET: Publicly fetch all published blogs
+  // GET: Publicly fetch all Asset Aura blogs
   if (req.method === 'GET') {
     try {
       const { rows } = await pool.sql`
-        SELECT * FROM blogs ORDER BY created_at DESC, id DESC
+        SELECT * FROM asset_aura_blogs ORDER BY created_at DESC, id DESC
       `;
       return res.status(200).json(rows.map(mapBlogRow));
     } catch (error) {
@@ -151,7 +207,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // POST: Create a new blog post (Admin only)
+  // POST: Create a new Asset Aura blog post (Admin only)
   if (req.method === 'POST') {
     if (!isAuthorized(req)) {
       return res.status(401).json({ error: 'Unauthorized: Admin access required' });
@@ -167,7 +223,7 @@ export default async function handler(req, res) {
 
     try {
       const { rows } = await pool.sql`
-        INSERT INTO blogs (title, excerpt, category, read_time, date, image_url, pdf_url, pdf_name, content)
+        INSERT INTO asset_aura_blogs (title, excerpt, category, read_time, date, image_url, pdf_url, pdf_name, content)
         VALUES (
           ${normalized.title},
           ${normalized.excerpt},
@@ -188,7 +244,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // PUT: Update an existing blog post (Admin only)
+  // PUT: Update an existing Asset Aura blog post (Admin only)
   if (req.method === 'PUT') {
     if (!isAuthorized(req)) {
       return res.status(401).json({ error: 'Unauthorized: Admin access required' });
@@ -211,7 +267,7 @@ export default async function handler(req, res) {
 
     try {
       const { rows } = await pool.sql`
-        UPDATE blogs
+        UPDATE asset_aura_blogs
         SET
           title = ${normalized.title},
           excerpt = ${normalized.excerpt},
@@ -236,7 +292,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // DELETE: Delete a blog post (Admin only)
+  // DELETE: Delete an Asset Aura blog post (Admin only)
   if (req.method === 'DELETE') {
     if (!isAuthorized(req)) {
       return res.status(401).json({ error: 'Unauthorized: Admin access required' });
@@ -250,7 +306,7 @@ export default async function handler(req, res) {
     }
 
     try {
-      const result = await pool.sql`DELETE FROM blogs WHERE id = ${targetId}`;
+      const result = await pool.sql`DELETE FROM asset_aura_blogs WHERE id = ${targetId}`;
       return res.status(200).json({
         message: 'Blog deleted successfully',
         deletedCount: result.rowCount,
