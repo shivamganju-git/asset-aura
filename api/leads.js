@@ -4,10 +4,12 @@ const pool = createPool({
   connectionString: process.env.DATABASE_URL || process.env.POSTGRES_URL,
 });
 
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
+// No fallback password: if ADMIN_PASSWORD is not set, admin access is refused.
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 
 // Verify admin authorization for privileged endpoints (GET, DELETE)
 function isAuthorized(req) {
+  if (!ADMIN_PASSWORD) return false;
   const authHeader = req.headers['authorization'] || '';
   if (authHeader.startsWith('Bearer ')) {
     return authHeader.slice(7).trim() === ADMIN_PASSWORD;
