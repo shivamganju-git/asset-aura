@@ -15,9 +15,20 @@ import {
   Mail, 
   Calendar,
   FileText,
-  Users
+  Users,
+  Briefcase,
+  Inbox
 } from 'lucide-react';
 import AdminBlogsTab from './AdminBlogsTab.jsx';
+import AdminCareersTab from './AdminCareersTab.jsx';
+import AdminApplicationsTab from './AdminApplicationsTab.jsx';
+
+const TAB_HEADINGS = {
+  leads: ['Lead Management Portal', 'Live database of client inquiries & demat requests'],
+  blogs: ['Blog Management Portal', 'Publish and manage Market Insights articles on Asset Aura'],
+  careers: ['Careers Management', 'Add, edit, close and reopen jobs on the Careers page'],
+  applications: ['Job Applications', 'Applications and resumes submitted from the Careers page'],
+};
 
 const AdminPanel = () => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -34,6 +45,8 @@ const AdminPanel = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedFilter, setSelectedFilter] = useState('all');
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+  const [careersRefreshKey, setCareersRefreshKey] = useState(0);
+  const isCareersTab = activeTab === 'careers' || activeTab === 'applications';
 
   // Auto-login from sessionStorage
   useEffect(() => {
@@ -112,6 +125,7 @@ const AdminPanel = () => {
     setPassword('');
     setIsAuthenticated(false);
     setLeads([]);
+    setActiveTab('leads');
   };
 
   const fetchLeads = async (authToken = token) => {
@@ -316,12 +330,10 @@ const AdminPanel = () => {
               </div>
               <div>
                 <h1 className="text-2xl font-bold text-white tracking-tight">
-                  {activeTab === 'blogs' ? 'Blog Management Portal' : 'Lead Management Portal'}
+                  {(TAB_HEADINGS[activeTab] || TAB_HEADINGS.leads)[0]}
                 </h1>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  {activeTab === 'blogs'
-                    ? 'Publish and manage Market Insights articles on Asset Aura'
-                    : 'Live database of client inquiries & demat requests'}
+                  {(TAB_HEADINGS[activeTab] || TAB_HEADINGS.leads)[1]}
                 </p>
               </div>
             </div>
@@ -361,11 +373,34 @@ const AdminPanel = () => {
                   {blogs.length}
                 </span>
               </button>
+              {[
+                { key: 'careers', label: 'Careers', Icon: Briefcase },
+                { key: 'applications', label: 'Applications', Icon: Inbox },
+              ].map(({ key, label, Icon }) => (
+                <button
+                  key={key}
+                  onClick={() => setActiveTab(key)}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    activeTab === key
+                      ? 'bg-amber-500 text-slate-950 shadow-sm'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {label}
+                </button>
+              ))}
             </div>
 
             <button
-              onClick={() => (activeTab === 'blogs' ? fetchBlogs() : fetchLeads())}
-              disabled={activeTab === 'blogs' ? blogsLoading : loading}
+              onClick={() =>
+                isCareersTab
+                  ? setCareersRefreshKey((k) => k + 1)
+                  : activeTab === 'blogs'
+                    ? fetchBlogs()
+                    : fetchLeads()
+              }
+              disabled={isCareersTab ? false : activeTab === 'blogs' ? blogsLoading : loading}
               className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl border border-white/5 transition-all flex items-center gap-1.5"
               title="Refresh"
             >
@@ -411,7 +446,19 @@ const AdminPanel = () => {
           )}
         </AnimatePresence>
 
-        {activeTab === 'blogs' ? (
+        {activeTab === 'careers' ? (
+          <AdminCareersTab
+            token={token}
+            showToast={showToast}
+            refreshKey={careersRefreshKey}
+          />
+        ) : activeTab === 'applications' ? (
+          <AdminApplicationsTab
+            token={token}
+            showToast={showToast}
+            refreshKey={careersRefreshKey}
+          />
+        ) : activeTab === 'blogs' ? (
           <AdminBlogsTab
             token={token}
             blogs={blogs}

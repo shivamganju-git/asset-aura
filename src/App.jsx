@@ -112,6 +112,7 @@ const HighlightText = ({ text }) => {
 
 import { FAQ_DATA, TESTIMONIALS_DATA, BLOGS_DATA, OFFERINGS_DATA, PRODUCT_DETAILS } from './data.js';
 import AdminPanel from './AdminPanel.jsx';
+import CareersPage from './CareersPage.jsx';
 
 // --- MODALS ---
 
@@ -1537,6 +1538,8 @@ export default function App() {
       setCurrentPage('admin');
     } else if (window.location.pathname === '/blogs' || window.location.hash === '#blogs') {
       setCurrentPage('blogs');
+    } else if (window.location.pathname === '/careers' || window.location.hash === '#careers') {
+      setCurrentPage('careers');
     }
   }, []);
 
@@ -1807,6 +1810,8 @@ export default function App() {
         <AboutUsPage />
       ) : currentPage === 'blogs' ? (
         <BlogsPage />
+      ) : currentPage === 'careers' ? (
+        <CareersPage />
       ) : currentPage === 'faq' ? (
         <FAQPage />
       ) : currentPage === 'contact' ? (
@@ -2737,6 +2742,7 @@ export default function App() {
                 <li><a href="#" onClick={(e) => { e.preventDefault(); setCurrentPage('home'); setTimeout(() => document.getElementById('why-us')?.scrollIntoView({ behavior: 'smooth' }), 100); }} className="hover:text-gold transition-colors">Why Choose Asset Aura</a></li>
                 <li><a href="#" onClick={(e) => { e.preventDefault(); setCurrentPage('home'); setTimeout(() => document.getElementById('methodology')?.scrollIntoView({ behavior: 'smooth' }), 100); }} className="hover:text-gold transition-colors">How It Works</a></li>
                 <li><a href="#" onClick={(e) => { e.preventDefault(); setCurrentPage('home'); setTimeout(() => document.getElementById('demat-onboarding')?.scrollIntoView({ behavior: 'smooth' }), 100); }} className="hover:text-gold transition-colors">Angel One Platform</a></li>
+                <li><a href="#" onClick={(e) => { e.preventDefault(); setActiveOffering(null); setCurrentPage('careers'); window.scrollTo(0, 0); }} className="hover:text-gold transition-colors">Careers</a></li>
                 <li><a href="#" onClick={(e) => { e.preventDefault(); setCurrentPage('faq'); window.scrollTo(0, 0); }} className="hover:text-gold transition-colors">FAQs</a></li>
                 <li><a href="#" onClick={(e) => { e.preventDefault(); setCurrentPage('contact'); window.scrollTo(0, 0); }} className="hover:text-gold transition-colors">Contact Us</a></li>
               </ul>

@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react-swc'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -164,9 +164,84 @@ function localBlogsApiPlugin() {
   }
 }
 
+// LOCAL DEVELOPMENT ONLY: runs the real api/*.js Vercel handlers inside the dev server,
+// backed by a local PGlite database (scripts/devPgPool.js), never the production database.
+const LOCAL_SERVERLESS_ROUTES = {
+  '/api/careers': '/api/careers.js',
+  '/api/applications': '/api/applications.js',
+}
+const LOCAL_BODY_LIMIT = Math.floor(4.5 * 1024 * 1024) // same as Vercel
+
+function readLimitedJsonBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > limit) {
+        reject(Object.assign(new Error('Request body too large'), { status: 413 }))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf-8')
+        resolve(raw ? JSON.parse(raw) : undefined)
+      } catch (err) {
+        reject(Object.assign(err, { status: 400 }))
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+function localServerlessApiPlugin() {
+  return {
+    name: 'local-serverless-api',
+    configureServer(server) {
+      // ADMIN_PASSWORD for local testing comes from .env.local (git-ignored).
+      const env = loadEnv(server.config.mode, process.cwd(), '')
+      if (env.ADMIN_PASSWORD && !process.env.ADMIN_PASSWORD) {
+        process.env.ADMIN_PASSWORD = env.ADMIN_PASSWORD
+      }
+
+      for (const [route, file] of Object.entries(LOCAL_SERVERLESS_ROUTES)) {
+        server.middlewares.use(route, async (req, res) => {
+          try {
+            const { getDevPool } = await server.ssrLoadModule('/scripts/devPgPool.js')
+            globalThis.__AA_DEV_POOL__ = await getDevPool()
+            const { default: handler } = await server.ssrLoadModule(file)
+
+            const url = new URL(req.originalUrl || req.url, 'http://localhost')
+            req.query = Object.fromEntries(url.searchParams)
+            req.body = await readLimitedJsonBody(req, LOCAL_BODY_LIMIT)
+            res.status = (code) => {
+              res.statusCode = code
+              return res
+            }
+            res.json = (data) => {
+              res.setHeader('Content-Type', 'application/json')
+              res.end(JSON.stringify(data))
+              return res
+            }
+            await handler(req, res)
+          } catch (err) {
+            console.error(`Local ${route} error:`, err)
+            if (!res.headersSent) {
+              sendJson(res, err.status || 500, { error: err.status === 413 ? 'Request body too large' : 'Local API error' })
+            }
+          }
+        })
+      }
+    },
+  }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), localBlogsApiPlugin()],
+  plugins: [react(), localBlogsApiPlugin(), localServerlessApiPlugin()],
   server: {
     proxy: {
       '/api/leads': {

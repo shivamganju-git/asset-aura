@@ -1,0 +1,4 @@
+# Local-only files: never upload to Vercel
+.env*
+.local-pgdata
+.local-blogs.json
